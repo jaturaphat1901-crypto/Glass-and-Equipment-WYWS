@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>Bar Glass Inventory</title>
+  <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+  <style>
+    :root {
+      --bg: #121212;
+      --card: #1e1e1e;
+      --text: #f5f5f5;
+      --muted: #a0a0a0;
+      --accent: #d4af37;
+      --danger: #e53935;
+      --success: #43a047;
+    }
+    * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+    body { margin: 0; padding: 12px; background: var(--bg); color: var(--text); }
+    
+    .header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
+    .header h1 { font-size: 18px; margin: 0; color: var(--accent); }
+    .user-badge { font-size: 12px; color: var(--muted); background: var(--card); padding: 4px 10px; border-radius: 99px; }
+
+    .controls { display: flex; gap: 8px; margin-bottom: 12px; overflow-x: auto; padding-bottom: 4px; }
+    .search-box { width: 100%; padding: 10px 12px; border-radius: 10px; border: 1px solid #333; background: var(--card); color: var(--text); margin-bottom: 10px; font-size: 14px; }
+    .chip { padding: 6px 14px; border-radius: 99px; background: var(--card); color: var(--muted); font-size: 13px; border: 1px solid #333; white-space: nowrap; cursor: pointer; }
+    .chip.active { background: var(--accent); color: #000; font-weight: bold; border-color: var(--accent); }
+
+    .grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
+    .card { background: var(--card); border-radius: 14px; overflow: hidden; border: 1px solid #2a2a2a; display: flex; flex-direction: column; }
+    .card img { width: 100%; height: 140px; object-fit: cover; background: #2a2a2a; }
+    .card-body { padding: 10px; flex: 1; display: flex; flex-direction: column; justify-content: space-between; }
+    .glass-name { font-size: 14px; font-weight: 600; margin: 0 0 4px; }
+    .stock-info { font-size: 12px; color: var(--muted); margin-bottom: 10px; }
+    .stock-num { font-size: 18px; font-weight: bold; color: var(--text); }
+    .stock-low { color: #ff6b6b; }
+
+    .btn-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    button { border: none; border-radius: 8px; padding: 10px 0; font-size: 16px; font-weight: bold; cursor: pointer; transition: opacity 0.15s; }
+    button:active { opacity: 0.7; }
+    .btn-minus { background: rgba(229, 57, 53, 0.2); color: #ff6b6b; border: 1px solid rgba(229, 57, 53, 0.4); }
+    .btn-plus { background: rgba(67, 160, 71, 0.2); color: #66bb6a; border: 1px solid rgba(67, 160, 71, 0.4); }
+
+    #toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: #333; color: #fff; padding: 10px 18px; border-radius: 99px; font-size: 13px; display: none; z-index: 999; box-shadow: 0 4px 12px rgba(0,0,0,0.4); }
+    .loading { text-align: center; padding: 40px 0; color: var(--muted); grid-column: span 2; }
+  </style>
+</head>
+<body>
+
+  <div class="header">
+    <h1>Glass Inventory</h1>
+    <div class="user-badge" id="userName">กำลังโหลด...</div>
+  </div>
+
+  <input type="text" id="searchInput" class="search-box" placeholder="ค้นหาชื่อแก้ว..." oninput="renderGrid()">
+  <div class="controls" id="categoryBar"></div>
+  <div class="grid" id="gridContainer">
+    <div class="loading">กำลังโหลดรายการแก้ว...</div>
+  </div>
+
+  <div id="toast"></div>
+
+  <script>
+    // ====== ตั้งค่าตรงนี้ ======
+    const LIFF_ID = "ใส่_LIFF_ID_ของคุณที่นี่"; 
+    const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbxqxU3-3_aNDUUmf69EpNeghE7vYKyMVAv8N8HOKqoFv9FpHZjpq34gslX5QTFLB-qV/exec";
+    // ===========================
+
+    let allItems = [];
+    let currentCategory = "ทั้งหมด";
+    let displayName = "Bar Staff";
+
+    async function init() {
+      // เริ่มต้น LINE LIFF
+      try {
+        await liff.init({ liffId: LIFF_ID });
+        if (liff.isLoggedIn()) {
+          const profile = await liff.getProfile();
+          displayName = profile.displayName;
+        }
+      } catch (err) {
+        console.warn("LIFF init skipped or local test:", err);
+      }
+      document.getElementById("userName").textContent = displayName;
+      loadInventory();
+    }
+
+    async function loadInventory() {
+      try {
+        const res = await fetch(SCRIPT_URL);
+        const data = await res.json();
+        allItems = data.items || [];
+        renderCategories();
+        renderGrid();
+      } catch (err) {
+        document.getElementById("gridContainer").innerHTML = `<div class="loading">โหลดข้อมูลไม่สำเร็จ</div>`;
+      }
+    }
+
+    function renderCategories() {
+      const cats = ["ทั้งหมด", ...new Set(allItems.map(i => i.category).filter(Boolean))];
+      const bar = document.getElementById("categoryBar");
+      bar.innerHTML = cats.map(c => `
+        <div class="chip ${c === currentCategory ? 'active' : ''}" onclick="setCategory('${c}')">${c}</div>
+      `).join("");
+    }
+
+    function setCategory(cat) {
+      currentCategory = cat;
+      renderCategories();
+      renderGrid();
+    }
+
+    function renderGrid() {
+      const q = document.getElementById("searchInput").value.toLowerCase();
+      const filtered = allItems.filter(item => {
+        const matchCat = currentCategory === "ทั้งหมด" || item.category === currentCategory;
+        const matchSearch = item.name.toLowerCase().includes(q);
+        return matchCat && matchSearch;
+      });
+
+      const container = document.getElementById("gridContainer");
+      if (filtered.length === 0) {
+        container.innerHTML = `<div class="loading">ไม่พบรายการแก้ว</div>`;
+        return;
+      }
+
+      container.innerHTML = filtered.map(item => {
+        const isLow = item.stock < item.par * 0.5;
+        return `
+          <div class="card">
+            <img src="${item.imageUrl || 'https://placehold.co/300x200/2a2a2a/aaa?text=No+Image'}" alt="${item.name}">
+            <div class="card-body">
+              <div>
+                <p class="glass-name">${item.name}</p>
+                <div class="stock-info">
+                  <span class="stock-num ${isLow ? 'stock-low' : ''}" id="stock-${item.id}">${item.stock}</span>
+                  <span> / ${item.par} ใบ</span>
+                </div>
+              </div>
+              <div class="btn-row">
+                <button class="btn-minus" onclick="updateStock('${item.id}', -1)">− แตก</button>
+                <button class="btn-plus" onclick="updateStock('${item.id}', 1)">+ เพิ่ม</button>
+              </div>
+            </div>
+          </div>
+        `;
+      }).join("");
+    }
+
+    async function updateStock(id, delta) {
+      const item = allItems.find(i => i.id === id);
+      if (!item) return;
+
+      // อัปเดตตัวเลขหน้าจอทันทีให้รู้สึกเร็ว
+      const prevStock = item.stock;
+      item.stock = Math.max(0, item.stock + delta);
+      renderGrid();
+      showToast(`${item.name}: ${delta > 0 ? '+' + delta : delta} (เหลือ ${item.stock})`);
+
+      try {
+        // ใช้ text/plain เพื่อหลีกเลี่ยง CORS preflight บน Apps Script
+        const res = await fetch(SCRIPT_URL, {
+          method: "POST",
+          headers: { "Content-Type": "text/plain;charset=utf-8" },
+          body: JSON.stringify({
+            id: id,
+            delta: delta,
+            userName: displayName,
+            action: delta < 0 ? "แตก/ชำรุด" : "เบิกเพิ่ม"
+          })
+        });
+        const result = await res.json();
+        if (result.status !== "ok") {
+          throw new Error(result.message);
+        }
+      } catch (err) {
+        // ถ้ายิงไม่สำเร็จให้คืนค่าเดิม
+        item.stock = prevStock;
+        renderGrid();
+        showToast("บันทึกไม่สำเร็จ กรุณาลองใหม่");
+      }
+    }
+
+    function showToast(msg) {
+      const t = document.getElementById("toast");
+      t.textContent = msg;
+      t.style.display = "block";
+      clearTimeout(window.toastTimer);
+      window.toastTimer = setTimeout(() => { t.style.display = "none"; }, 2000);
+    }
+
+    init();
+  </script>
+</body>
+</html>
